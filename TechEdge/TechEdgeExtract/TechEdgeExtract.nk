@@ -1,0 +1,443 @@
+set cut_paste_input [stack 0]
+push 0
+push 0
+Group {
+ name TechEdgeExtract
+ inputs 2
+ tile_color 0x256b79ff
+ help "Non-chroma foreground extraction. Plate and rough silhouette alpha required. Scene-linear, matching formats. Core and outer bounds are generated automatically; tune to cover all hair. Experimental: see README for test status."
+ addUserKnob {20 TechEdge l "TechEdge | EXTRACT v2.0"}
+ addUserKnob {26 intro l "" T "Plate + rough silhouette | premultiplied foreground"}
+ addUserKnob {4 output_mode l "Output / QC" M {"Premult FG" "Alpha" "Trimap" "Confidence" "Fit error" "Estimated background" "Estimated foreground"}}
+ addUserKnob {7 inner l "Core inset (px)" R 1 100}
+ inner 8
+ addUserKnob {7 outer l "Hair reach (px)" R 1 200}
+ outer 32
+ addUserKnob {7 radius l "Local sample radius" R 5 250}
+ radius 70
+ addUserKnob {7 wide l "Fallback sample radius" R 10 600}
+ wide 180
+ addUserKnob {7 support_min l "Minimum sample weight" R 0.0001 0.1}
+ support_min 0.005
+ addUserKnob {7 contrast l "Low contrast threshold" R 0.0001 0.2}
+ contrast 0.008
+ addUserKnob {7 floor l "Noise floor" R 0 0.2}
+ floor 0
+ addUserKnob {7 gain l "Hair gain" R 0 3}
+ gain 1
+ addUserKnob {7 gamma l "Hair gamma" R 0.2 3}
+ gamma 1
+ addUserKnob {7 cleanup l "Edge colour cleanup" R 0 1}
+ cleanup 0
+ addUserKnob {7 qc_gain l "QC error gain" R 1 50}
+ qc_gain 10
+ addUserKnob {26 note l "" T "No matte blur. Inspect trimap first. Dark confidence = ambiguous source. Cleanup 0 retains original pixel residuals."}
+ addUserKnob {26 credit l "" T "Developed by Jithendra Pedhamalla | MIT License"}
+}
+ Input {
+  inputs 0
+  number 0
+  name Plate
+  xpos 0
+  ypos 0
+ }
+ set X_Plate [stack 0]
+ Input {
+  inputs 0
+  number 1
+  name RoughMatte
+  xpos 420
+  ypos 0
+ }
+ set X_RoughMatte [stack 0]
+ push $X_RoughMatte
+ Expression {
+  inputs 1
+  label ""
+  expr0 "a"
+  expr1 "a"
+  expr2 "a"
+  expr3 "clamp(a,0,1)"
+  name RoughAlpha
+  xpos 420
+  ypos 80
+ }
+ set X_RoughAlpha [stack 0]
+ push $X_RoughAlpha
+ Expression {
+  inputs 1
+  label ""
+  expr0 "s"
+  expr1 "s"
+  expr2 "s"
+  expr3 "s"
+  temp_name0 "s"
+  temp_expr0 "a>=0.5?1:0"
+  name BinarySilhouette
+  xpos 420
+  ypos 160
+ }
+ set X_BinarySilhouette [stack 0]
+ push $X_BinarySilhouette
+ Dilate {
+  inputs 1
+  channels "alpha"
+  size {{-parent.inner}}
+  label "Sure foreground"
+  name Core
+  xpos 260
+  ypos 240
+ }
+ set X_Core [stack 0]
+ push $X_BinarySilhouette
+ Dilate {
+  inputs 1
+  channels "alpha"
+  size {{parent.outer}}
+  label "Include every hair wisp"
+  name Outer
+  xpos 620
+  ypos 240
+ }
+ set X_Outer [stack 0]
+ push $X_Outer
+ push $X_Core
+ MergeExpression {
+  inputs 2
+  label "R=core G=outer"
+  expr0 "Ba"
+  expr1 "Aa"
+  expr2 "0"
+  expr3 "1"
+  name Trimap
+  xpos 900
+  ypos 320
+ }
+ set X_Trimap [stack 0]
+ push $X_Core
+ push $X_Plate
+ MergeExpression {
+  inputs 2
+  label "Sample only trusted pixels"
+  expr0 "Br*w"
+  expr1 "Bg*w"
+  expr2 "Bb*w"
+  expr3 "w"
+  temp_name0 "w"
+  temp_expr0 "clamp(Aa,0,1)"
+  name FGWeighted
+  xpos -280
+  ypos 320
+ }
+ set X_FGWeighted [stack 0]
+ push $X_FGWeighted
+ Blur {
+  inputs 1
+  channels "rgba"
+  size {{parent.radius}}
+  name FGNear
+  xpos -420
+  ypos 400
+ }
+ set X_FGNear [stack 0]
+ push $X_FGWeighted
+ Blur {
+  inputs 1
+  channels "rgba"
+  size {{max(parent.radius,parent.wide)}}
+  name FGFar
+  xpos -140
+  ypos 400
+ }
+ set X_FGFar [stack 0]
+ push $X_FGFar
+ push $X_FGNear
+ MergeExpression {
+  inputs 2
+  label "Normalized two-scale sampling"
+  expr0 "(Br/max(Ba,0.00000001))*t+(Ar/max(Aa,0.00000001))*(1-t)"
+  expr1 "(Bg/max(Ba,0.00000001))*t+(Ag/max(Aa,0.00000001))*(1-t)"
+  expr2 "(Bb/max(Ba,0.00000001))*t+(Ab/max(Aa,0.00000001))*(1-t)"
+  expr3 "max(Aa,Ba)"
+  temp_name0 "t"
+  temp_expr0 "Aa<0.00000001?1:clamp(Ba/max(parent.support_min,0.00000001),0,1)"
+  name FGEstimate
+  xpos -280
+  ypos 480
+ }
+ set X_FGEstimate [stack 0]
+ push $X_Outer
+ push $X_Plate
+ MergeExpression {
+  inputs 2
+  label "Sample only trusted pixels"
+  expr0 "Br*w"
+  expr1 "Bg*w"
+  expr2 "Bb*w"
+  expr3 "w"
+  temp_name0 "w"
+  temp_expr0 "1-clamp(Aa,0,1)"
+  name BGWeighted
+  xpos 160
+  ypos 320
+ }
+ set X_BGWeighted [stack 0]
+ push $X_BGWeighted
+ Blur {
+  inputs 1
+  channels "rgba"
+  size {{parent.radius}}
+  name BGNear
+  xpos 20
+  ypos 400
+ }
+ set X_BGNear [stack 0]
+ push $X_BGWeighted
+ Blur {
+  inputs 1
+  channels "rgba"
+  size {{max(parent.radius,parent.wide)}}
+  name BGFar
+  xpos 300
+  ypos 400
+ }
+ set X_BGFar [stack 0]
+ push $X_BGFar
+ push $X_BGNear
+ MergeExpression {
+  inputs 2
+  label "Normalized two-scale sampling"
+  expr0 "(Br/max(Ba,0.00000001))*t+(Ar/max(Aa,0.00000001))*(1-t)"
+  expr1 "(Bg/max(Ba,0.00000001))*t+(Ag/max(Aa,0.00000001))*(1-t)"
+  expr2 "(Bb/max(Ba,0.00000001))*t+(Ab/max(Aa,0.00000001))*(1-t)"
+  expr3 "max(Aa,Ba)"
+  temp_name0 "t"
+  temp_expr0 "Aa<0.00000001?1:clamp(Ba/max(parent.support_min,0.00000001),0,1)"
+  name BGEstimate
+  xpos 160
+  ypos 480
+ }
+ set X_BGEstimate [stack 0]
+ push $X_BGEstimate
+ push $X_FGEstimate
+ MergeExpression {
+  inputs 2
+  label ""
+  expr0 "Br-Ar"
+  expr1 "Bg-Ag"
+  expr2 "Bb-Ab"
+  expr3 "min(Aa,Ba)"
+  name FGminusBG
+  xpos -280
+  ypos 560
+ }
+ set X_FGminusBG [stack 0]
+ push $X_BGEstimate
+ push $X_Plate
+ MergeExpression {
+  inputs 2
+  label ""
+  expr0 "Br-Ar"
+  expr1 "Bg-Ag"
+  expr2 "Bb-Ab"
+  expr3 "Aa"
+  name PlateMinusBG
+  xpos 160
+  ypos 560
+ }
+ set X_PlateMinusBG [stack 0]
+ push $X_FGminusBG
+ push $X_PlateMinusBG
+ MergeExpression {
+  inputs 2
+  label "RGB least-squares alpha; confidence and fit error"
+  expr0 "h"
+  expr1 "sqrt(max(0,(Br-h*Ar)*(Br-h*Ar)+(Bg-h*Ag)*(Bg-h*Ag)+(Bb-h*Ab)*(Bb-h*Ab)))"
+  expr2 "c"
+  expr3 "h"
+  temp_name0 "d"
+  temp_expr0 "Ar*Ar+Ag*Ag+Ab*Ab"
+  temp_name1 "h"
+  temp_expr1 "clamp((Br*Ar+Bg*Ag+Bb*Ab)/max(d,0.000000000001),0,1)"
+  temp_name2 "c"
+  temp_expr2 "clamp(sqrt(d)/max(parent.contrast,0.000001),0,1)*clamp(min(Aa,Ba)/max(parent.support_min,0.000001),0,1)"
+  name RGBSolve
+  xpos 0
+  ypos 640
+ }
+ set X_RGBSolve [stack 0]
+ push $X_RoughAlpha
+ push $X_RGBSolve
+ MergeExpression {
+  inputs 2
+  label "No blur on recovered detail"
+  expr0 "h"
+  expr1 "h"
+  expr2 "h"
+  expr3 "h"
+  temp_name0 "v"
+  temp_expr0 "clamp(pow(clamp((Br-parent.floor)/max(1-parent.floor,0.000001),0,1),1/max(parent.gamma,0.01))*parent.gain,0,1)"
+  temp_name1 "h"
+  temp_expr1 "v*Bb+clamp(Aa,0,1)*(1-Bb)"
+  name HairAlpha
+  xpos 0
+  ypos 720
+ }
+ set X_HairAlpha [stack 0]
+ push $X_Trimap
+ push $X_HairAlpha
+ MergeExpression {
+  inputs 2
+  label "Protect core; restrict outer region"
+  expr0 "h"
+  expr1 "h"
+  expr2 "h"
+  expr3 "h"
+  temp_name0 "h"
+  temp_expr0 "clamp(Ar+(1-Ar)*Ba*Ag,0,1)"
+  name FinalAlpha
+  xpos 0
+  ypos 800
+ }
+ set X_FinalAlpha [stack 0]
+ push $X_FinalAlpha
+ push $X_Plate
+ MergeExpression {
+  inputs 2
+  label ""
+  expr0 "Br"
+  expr1 "Bg"
+  expr2 "Bb"
+  expr3 "Aa"
+  name PlateWithAlpha
+  xpos 0
+  ypos 880
+ }
+ set X_PlateWithAlpha [stack 0]
+ push $X_BGEstimate
+ push $X_PlateWithAlpha
+ MergeExpression {
+  inputs 2
+  label "Remove estimated transmitted background; signed HDR"
+  expr0 "Ba<=0?0:Br-(1-Ba)*(Ar*t+Br*(1-t))"
+  expr1 "Ba<=0?0:Bg-(1-Ba)*(Ag*t+Bg*(1-t))"
+  expr2 "Ba<=0?0:Bb-(1-Ba)*(Ab*t+Bb*(1-t))"
+  expr3 "Ba"
+  temp_name0 "t"
+  temp_expr0 "clamp(Aa/max(parent.support_min,0.000001),0,1)"
+  name RecoveredPremult
+  xpos 0
+  ypos 960
+ }
+ set X_RecoveredPremult [stack 0]
+ push $X_FGEstimate
+ push $X_RecoveredPremult
+ MergeExpression {
+  inputs 2
+  label "Optional edge colour regularization; zero by default"
+  expr0 "Br*(1-t)+Ar*Ba*t"
+  expr1 "Bg*(1-t)+Ag*Ba*t"
+  expr2 "Bb*(1-t)+Ab*Ba*t"
+  expr3 "Ba"
+  temp_name0 "t"
+  temp_expr0 "clamp(parent.cleanup,0,1)*(1-Ba)*clamp(Aa/max(parent.support_min,0.000001),0,1)"
+  name EdgeCleanup
+  xpos 0
+  ypos 1040
+ }
+ set X_EdgeCleanup [stack 0]
+ push $X_Trimap
+ Expression {
+  inputs 1
+  label ""
+  expr0 "r+(g-r)*0.5"
+  expr1 "r+(g-r)*0.5"
+  expr2 "r+(g-r)*0.5"
+  expr3 "1"
+  name TrimapView
+  xpos 900
+  ypos 720
+ }
+ set X_TrimapView [stack 0]
+ push $X_Trimap
+ push $X_RGBSolve
+ MergeExpression {
+  inputs 2
+  label ""
+  expr0 "q"
+  expr1 "q"
+  expr2 "q"
+  expr3 "1"
+  temp_name0 "q"
+  temp_expr0 "Bb*max(Ag-Ar,0)"
+  name ConfidenceView
+  xpos 620
+  ypos 800
+ }
+ set X_ConfidenceView [stack 0]
+ push $X_Trimap
+ push $X_RGBSolve
+ MergeExpression {
+  inputs 2
+  label ""
+  expr0 "q"
+  expr1 "q"
+  expr2 "q"
+  expr3 "1"
+  temp_name0 "q"
+  temp_expr0 "Bg*parent.qc_gain*max(Ag-Ar,0)"
+  name FitErrorView
+  xpos 900
+  ypos 800
+ }
+ set X_FitErrorView [stack 0]
+ push $X_BGEstimate
+ Expression {
+  inputs 1
+  label ""
+  expr0 "r"
+  expr1 "g"
+  expr2 "b"
+  expr3 "1"
+  name BackgroundView
+  xpos -550
+  ypos 560
+ }
+ set X_BackgroundView [stack 0]
+ push $X_FGEstimate
+ Expression {
+  inputs 1
+  label ""
+  expr0 "r"
+  expr1 "g"
+  expr2 "b"
+  expr3 "1"
+  name ForegroundView
+  xpos -800
+  ypos 560
+ }
+ set X_ForegroundView [stack 0]
+ push $X_ForegroundView
+ push $X_BackgroundView
+ push $X_FitErrorView
+ push $X_ConfidenceView
+ push $X_TrimapView
+ push $X_FinalAlpha
+ push $X_EdgeCleanup
+ Switch {
+  inputs 7
+  which {{parent.output_mode}}
+  name OutputSelect
+  xpos 0
+  ypos 1140
+ }
+ set X_OutputSelect [stack 0]
+ push $X_OutputSelect
+ Output {
+  inputs 1
+  name Output1
+  xpos 0
+  ypos 1220
+ }
+ set X_Output1 [stack 0]
+end_group

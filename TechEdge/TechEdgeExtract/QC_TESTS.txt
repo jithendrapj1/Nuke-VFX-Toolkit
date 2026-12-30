@@ -1,0 +1,3 @@
+NumPy reference math: 10,000 ideal RGB tests, max alpha error 2.33e-15; max premult RGB error 6.44e-15.
+Synthetic constant-colour hair scene: mean absolute alpha error on fractional exterior hair pixels 0.00000; core RGB exact; finite output.
+SciPy approximates sampling, not Nuke Blur. No Nuke executable available, so parser, expression execution, UI, performance and real shots are unverified.
