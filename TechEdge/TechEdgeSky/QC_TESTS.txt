@@ -1,0 +1,5 @@
+Numerical model tests: PASS (10,000 ideal random scene-linear RGB cases + 4 boundary cases).
+Maximum alpha absolute error: 1.55e-15
+Maximum composite absolute error: 1.78e-15
+Internal graph: 21 nodes; all declared source references exist.
+Nuke runtime: NOT TESTED (Nuke is not installed in this environment). Local foreground estimation and actual node serialization require in-Nuke verification.

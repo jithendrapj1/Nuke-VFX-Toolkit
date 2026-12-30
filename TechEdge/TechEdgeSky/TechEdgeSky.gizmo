@@ -1,0 +1,311 @@
+Gizmo {
+ inputs 5
+ tile_color 0x256b79ff
+ help "Clean-plate RGB differential matting. All five inputs are required, same format and scene-linear. Core and EdgeSupport use alpha. Core is opaque interior; EdgeSupport covers all mixed pixels. Composite is opaque; Premult FG contains recovered alpha. Experimental: see README for test status."
+ addUserKnob {20 TechEdge l "TechEdge | SKY v1.0"}
+ addUserKnob {26 intro l "" T "RGB differential matting | scene-linear | five required inputs"}
+ addUserKnob {4 output_mode l "Output / QC" M {Composite "Premult FG" "Final matte" "Unrestricted hair matte" "Fit error" "Foreground estimate" "Old sky difference"}}
+ addUserKnob {26 section1 l "Foreground estimate"}
+ addUserKnob {7 radius l "Local sample radius" R 1 150}
+ radius 35
+ addUserKnob {7 local_mix l "Local colour influence" R 0 1}
+ local_mix 1
+ addUserKnob {7 fg_r l "Fallback foreground R" R 0 2}
+ fg_r 0.08
+ addUserKnob {7 fg_g l "Fallback foreground G" R 0 2}
+ fg_g 0.055
+ addUserKnob {7 fg_b l "Fallback foreground B" R 0 2}
+ fg_b 0.04
+ addUserKnob {26 section2 l "Fine edge recovery"}
+ addUserKnob {7 contrast l "Minimum RGB contrast" R 0.0001 0.2}
+ contrast 0.003
+ addUserKnob {7 floor l "Matte noise floor" R 0 0.2}
+ floor 0
+ addUserKnob {7 gain l "Hair gain" R 0 3}
+ gain 1
+ addUserKnob {7 gamma l "Hair gamma" R 0.2 3}
+ gamma 1
+ addUserKnob {7 residual l "Residual suppression" R 0 0.1}
+ residual 0
+ addUserKnob {26 section3 l "Diagnostics"}
+ addUserKnob {7 qc_gain l "QC error gain" R 1 50}
+ qc_gain 10
+ addUserKnob {26 notes l "" T "White core = untouched original RGB. Use a registered clean sky and an outer roto that includes all wisps. No blur is applied to the recovered matte."}
+ addUserKnob {26 credit l "" T "Developed by Jithendra Pedhamalla | MIT License"}
+}
+ Input {
+  inputs 0
+  number 0
+  name Plate
+  xpos 0
+  ypos 0
+ }
+ set TE_Plate [stack 0]
+ Input {
+  inputs 0
+  number 1
+  name OldSky
+  xpos -300
+  ypos 0
+ }
+ set TE_OldSky [stack 0]
+ Input {
+  inputs 0
+  number 2
+  name NewSky
+  xpos 900
+  ypos 0
+ }
+ set TE_NewSky [stack 0]
+ Input {
+  inputs 0
+  number 3
+  name CoreMatte
+  xpos 300
+  ypos 0
+ }
+ set TE_CoreMatte [stack 0]
+ Input {
+  inputs 0
+  number 4
+  name EdgeSupport
+  xpos 600
+  ypos 0
+ }
+ set TE_EdgeSupport [stack 0]
+ push $TE_CoreMatte
+ push $TE_Plate
+ MergeExpression {
+  inputs 2
+  expr0 "Br*clamp(Aa,0,1)"
+  expr1 "Bg*clamp(Aa,0,1)"
+  expr2 "Bb*clamp(Aa,0,1)"
+  expr3 "clamp(Aa,0,1)"
+  name CoreWeighted
+  label "Only opaque interior samples"
+  xpos 0
+  ypos 110
+ }
+ set TE_CoreWeighted [stack 0]
+ push $TE_CoreWeighted
+ Blur {
+  inputs 1
+  channels rgba
+  size {{parent.radius}}
+  name LocalSample
+  label "Normalized local colour support"
+  xpos 0
+  ypos 190
+ }
+ set TE_LocalSample [stack 0]
+ push $TE_LocalSample
+ Expression {
+  inputs 1
+  temp_name0 w
+  temp_expr0 "clamp(parent.local_mix,0,1)*clamp(a/0.02,0,1)"
+  expr0 "r/max(a,0.000001)*w+parent.fg_r*(1-w)"
+  expr1 "g/max(a,0.000001)*w+parent.fg_g*(1-w)"
+  expr2 "b/max(a,0.000001)*w+parent.fg_b*(1-w)"
+  expr3 "1"
+  name FGEstimate
+  label "Local foreground + manual fallback"
+  xpos 0
+  ypos 270
+ }
+ set TE_FGEstimate [stack 0]
+ push $TE_OldSky
+ push $TE_Plate
+ MergeExpression {
+  inputs 2
+  expr0 "Br-Ar"
+  expr1 "Bg-Ag"
+  expr2 "Bb-Ab"
+  expr3 "1"
+  name PlateDelta
+  label "D = plate - old sky"
+  xpos -300
+  ypos 350
+ }
+ set TE_PlateDelta [stack 0]
+ push $TE_OldSky
+ push $TE_FGEstimate
+ MergeExpression {
+  inputs 2
+  expr0 "Br-Ar"
+  expr1 "Bg-Ag"
+  expr2 "Bb-Ab"
+  expr3 "1"
+  name FGDelta
+  label "V = estimated FG - old sky"
+  xpos 0
+  ypos 350
+ }
+ set TE_FGDelta [stack 0]
+ push $TE_FGDelta
+ push $TE_PlateDelta
+ MergeExpression {
+  inputs 2
+  temp_name0 den
+  temp_expr0 "Ar*Ar+Ag*Ag+Ab*Ab"
+  temp_name1 proj
+  temp_expr1 "Br*Ar+Bg*Ag+Bb*Ab"
+  temp_name2 raw
+  temp_expr2 "clamp(proj/max(den,max(parent.contrast*parent.contrast,0.00000001)),0,1)"
+  temp_name3 err
+  temp_expr3 "sqrt((Br-raw*Ar)*(Br-raw*Ar)+(Bg-raw*Ag)*(Bg-raw*Ag)+(Bb-raw*Ab)*(Bb-raw*Ab))"
+  expr0 "raw"
+  expr1 "err"
+  expr2 "sqrt(den)"
+  expr3 "raw"
+  name Solve
+  label "R/A: raw alpha | G: fit error | B: contrast"
+  xpos -150
+  ypos 440
+ }
+ set TE_Solve [stack 0]
+ push $TE_Solve
+ Expression {
+  inputs 1
+  temp_name0 h
+  temp_expr0 "clamp(pow(clamp((a-parent.floor)/max(1-parent.floor,0.000001),0,1),1/max(parent.gamma,0.01))*max(parent.gain,0),0,1)"
+  expr0 "h"
+  expr1 "h"
+  expr2 "h"
+  expr3 "h"
+  name HairAdjust
+  label "No blur or erosion on the hair matte"
+  xpos -150
+  ypos 520
+ }
+ set TE_HairAdjust [stack 0]
+ push $TE_EdgeSupport
+ push $TE_HairAdjust
+ MergeExpression {
+  inputs 2
+  temp_name0 m
+  temp_expr0 "clamp(Ba,0,1)*clamp(Aa,0,1)"
+  expr0 "m"
+  expr1 "m"
+  expr2 "m"
+  expr3 "m"
+  name RestrictHair
+  label "Outer support removes background false keys"
+  xpos 150
+  ypos 600
+ }
+ set TE_RestrictHair [stack 0]
+ push $TE_CoreMatte
+ push $TE_RestrictHair
+ MergeExpression {
+  inputs 2
+  temp_name0 m
+  temp_expr0 "clamp(Aa,0,1)+(1-clamp(Aa,0,1))*clamp(Ba,0,1)"
+  expr0 "m"
+  expr1 "m"
+  expr2 "m"
+  expr3 "m"
+  name FinalMatte
+  label "Opaque core + fractional hair"
+  xpos 150
+  ypos 680
+ }
+ set TE_FinalMatte [stack 0]
+ push $TE_FinalMatte
+ push $TE_Plate
+ MergeExpression {
+  inputs 2
+  expr0 "Br"
+  expr1 "Bg"
+  expr2 "Bb"
+  expr3 "Aa"
+  name PlateWithMatte
+  label "Original RGB, solved alpha"
+  xpos 400
+  ypos 760
+ }
+ set TE_PlateWithMatte [stack 0]
+ push $TE_OldSky
+ push $TE_PlateWithMatte
+ MergeExpression {
+  inputs 2
+  temp_name0 gate
+  temp_expr0 "Ba<=0?0:(parent.residual<=0?1:clamp(Ba/max(parent.residual,0.000001),0,1))"
+  expr0 "(Br-(1-Ba)*Ar)*gate"
+  expr1 "(Bg-(1-Ba)*Ag)*gate"
+  expr2 "(Bb-(1-Ba)*Ab)*gate"
+  expr3 "Ba"
+  name RecoverForeground
+  label "Subtract transmitted old sky; signed HDR retained"
+  xpos 400
+  ypos 840
+ }
+ set TE_RecoverForeground [stack 0]
+ push $TE_RecoverForeground
+ push $TE_NewSky
+ MergeExpression {
+  inputs 2
+  expr0 "Ar+(1-Aa)*Br"
+  expr1 "Ag+(1-Aa)*Bg"
+  expr2 "Ab+(1-Aa)*Bb"
+  expr3 "1"
+  name Composite
+  label "Recovered premult FG over new sky"
+  xpos 700
+  ypos 930
+ }
+ set TE_Composite [stack 0]
+ push $TE_EdgeSupport
+ push $TE_Solve
+ MergeExpression {
+  inputs 2
+  temp_name0 e
+  temp_expr0 "Bg*max(parent.qc_gain,0)*clamp(Aa,0,1)"
+  expr0 "e"
+  expr1 "e"
+  expr2 "e"
+  expr3 "1"
+  name FitError
+  label "Raw fit error in support; bright = model mismatch"
+  xpos -400
+  ypos 600
+ }
+ set TE_FitError [stack 0]
+ push $TE_PlateDelta
+ Expression {
+  inputs 1
+  temp_name0 d
+  temp_expr0 "sqrt(r*r+g*g+b*b)*max(parent.qc_gain,0)"
+  expr0 "d"
+  expr1 "d"
+  expr2 "d"
+  expr3 "1"
+  name OldDifference
+  label "Difference magnified for clean plate QC"
+  xpos -600
+  ypos 440
+ }
+ set TE_OldDifference [stack 0]
+ push $TE_OldDifference
+ push $TE_FGEstimate
+ push $TE_FitError
+ push $TE_HairAdjust
+ push $TE_FinalMatte
+ push $TE_RecoverForeground
+ push $TE_Composite
+ Switch {
+  inputs 7
+  which {{parent.output_mode}}
+  name OutputMode
+  label "Beauty / elements / diagnostics"
+  xpos 350
+  ypos 1050
+ }
+ set TE_OutputMode [stack 0]
+ push $TE_OutputMode
+ Output {
+  inputs 1
+  name Output1
+  xpos 350
+  ypos 1140
+ }
+end_group
